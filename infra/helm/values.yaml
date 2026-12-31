@@ -1,0 +1,47 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/example/screensense
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8765
+
+env:
+  SCREENSENSE_HOST: "0.0.0.0"
+  SCREENSENSE_PORT: "8765"
+  SCREENSENSE_RETENTION_DAYS: "30"
+  SCREENSENSE_PRIVACY_PAUSED: "false"
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 10001
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+persistence:
+  enabled: true
+  size: 5Gi
+  mountPath: /home/screensense/.screensense
+
+ingress:
+  enabled: false
+  className: ""
+  hosts:
+    - host: screensense.local
+      paths:
+        - path: /
+          pathType: Prefix
