@@ -1,0 +1,39 @@
+services:
+  screensense-api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    container_name: screensense-api
+    ports:
+      - "8765:8765"
+    environment:
+      SCREENSENSE_HOST: "0.0.0.0"
+      SCREENSENSE_PORT: "8765"
+      SCREENSENSE_RETENTION_DAYS: "30"
+    volumes:
+      - screensense-data:/home/screensense/.screensense
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  screensense-ui:
+    image: node:22-alpine
+    working_dir: /workspace/frontend
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0 --port 5173"
+    ports:
+      - "5173:5173"
+    volumes:
+      - ../frontend:/workspace/frontend
+    depends_on:
+      screensense-api:
+        condition: service_healthy
+    profiles:
+      - ui
+
+volumes:
+  screensense-data:
