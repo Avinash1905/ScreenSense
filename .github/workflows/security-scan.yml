@@ -1,0 +1,115 @@
+name: Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ruff-security:
+    name: Ruff Lint & Security Rules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ruff
+        run: python -m pip install --upgrade pip ruff
+
+      - name: Run Ruff security and correctness checks
+        run: |
+          if [ -d src ] || [ -d screensense ] || [ -d tests ]; then
+            ruff check --select E,F,S,B .
+          else
+            echo "No Python source directories found; skipping Ruff check."
+          fi
+
+  pip-audit:
+    name: Dependency Audit (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pip-audit
+        run: python -m pip install --upgrade pip pip-audit
+
+      - name: Audit Python requirements
+        run: |
+          if [ -f requirements.txt ]; then
+            pip-audit -r requirements.txt --strict --progress-spinner off
+          elif [ -f pyproject.toml ]; then
+            pip-audit --progress-spinner off
+          else
+            echo "No Python dependency manifest found; skipping pip-audit."
+          fi
+
+  secret-hygiene:
+    name: Secret Hygiene Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for accidental committed secrets
+        run: |
+          python - <<'PY'
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          patterns = [
+              ("AWS Access Key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+              ("GitHub Token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),
+              ("Private Key Header", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
+              ("OpenAI-style Key", re.compile(r"\bsk-[A-Za-z0-9]{32,}\b")),
+          ]
+
+          files = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          findings = []
+          for rel in files:
+              if rel.startswith("tests/") or rel == ".github/workflows/security-scan.yml":
+                  continue
+              path = pathlib.Path(rel)
+              if not path.is_file() or path.stat().st_size > 1_000_000:
+                  continue
+              try:
+                  content = path.read_text(encoding="utf-8")
+              except UnicodeDecodeError:
+                  continue
+              for label, regex in patterns:
+                  if regex.search(content):
+                      findings.append(f"{rel}: potential {label}")
+
+          if findings:
+              print("Secret hygiene check failed:")
+              for item in findings:
+                  print(f"  - {item}")
+              sys.exit(1)
+
+          print(f"Secret hygiene check passed across {len(files)} tracked files.")
+          PY
